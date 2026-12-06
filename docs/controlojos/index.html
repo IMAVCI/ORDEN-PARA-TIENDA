@@ -160,7 +160,7 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
   <div class="set" id="setA"></div>
   <p class="note warn" id="noSR" hidden>Este navegador no tiene reconocimiento de voz. En Android usa Chrome; en iPhone, Safari.</p>
   <button class="go" id="start">Dar permisos y empezar</button>
-  <p class="note" id="stat">Te va a pedir la cámara de enfrente y el micrófono. Nada sale de tu celular.</p>
+  <p class="note" id="stat">Te va a pedir la cámara de enfrente, el micrófono y, en iPhone, el sensor de movimiento. Nada sale de tu celular.</p>
 </div></div>
 
 <div class="layer" id="settings"><div class="inner">
@@ -182,7 +182,7 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
 </div></div>
 
 <div class="layer" id="cal"><div class="inner" id="calTips"><h1 style="font-size:30px;margin:8px 0 12px">Antes de calibrar</h1>
-  <ol class="tips"><li>Detén el celular frente a tu cara, a unos 30 o 40 cm.</li><li>Busca luz de frente, no detrás de ti.</li><li>Si usas lentes, inclina un poco el celular hasta que no veas reflejos en la cámara.</li><li>Mira cada punto hasta que el círculo se llene. Mueve la cabeza con naturalidad.</li></ol>
+  <ol class="tips"><li>Detén el celular frente a tu cara, a unos 30 o 40 cm.</li><li>Busca luz de frente, no detrás de ti.</li><li>Si usas lentes, inclina un poco el celular hasta que no veas reflejos en la cámara.</li><li>Mira cada punto hasta que el círculo se llene. Mueve la cabeza con naturalidad.</li><li>Al final te pediré mover un poco el celular sin dejar de mirar el punto: así aprende a seguirte aunque se mueva.</li></ol>
   <div class="set"><label><div>Uso lentes<small>Apunta más con la cabeza y pide parpadeos más claros</small></div><button class="sw" role="switch" data-k="glasses" aria-checked="false"></button></label></div>
   <button class="go" id="calGo">Empezar calibración</button></div>
   <div id="calTxt" hidden><b id="calH">Calibración</b><span id="calS">Mira el punto hasta que se llene</span></div><div id="dot" hidden><svg viewBox="0 0 44 44"><circle id="dRing" cx="22" cy="22" r="19" stroke-dasharray="120" stroke-dashoffset="120"/></svg></div></div>
@@ -199,10 +199,10 @@ const med=a=>{const b=[...a].sort((x,y)=>x-y);return b.length?b[b.length>>1]:0};
 
 // ---------- estado y ajustes ----------
 let store={};try{store=JSON.parse(localStorage.getItem('ojosvoz2')||'{}')}catch(e){}
-const S=Object.assign({eyes:true,voice:!!SR,dwell:true,blink:true,glasses:false,mode:'mix',smooth:'normal',dwellMs:1000},store.s||{});
-let calib=store.c||null; // {smp:[...], fx, fy, ox, oy, cb, e0l, e0r}
+const S=Object.assign({eyes:true,voice:!!SR,dwell:true,blink:true,glasses:false,imu:true,mode:'mix',smooth:'normal',dwellMs:1000},store.s||{});
+let calib=store.c&&store.c.v===3?store.c:null; // {v, smp:[...], lag, rc, mv, fx, fy, ox, oy, cb, e0l, e0r}
 const save=()=>{try{localStorage.setItem('ojosvoz2',JSON.stringify({s:S,c:calib}))}catch(e){}};
-const opts=[['eyes','Ojos','Mueve el cursor con la cara'],['voice','Voz','Comandos en español'],['glasses','Uso lentes','Apunta más con la cabeza'],['dwell','Clic al mirar fijo','Mira un botón y espera'],['blink','Clic con parpadeo largo','Cierra los ojos medio segundo']];
+const opts=[['eyes','Ojos','Mueve el cursor con la cara'],['voice','Voz','Comandos en español'],['glasses','Uso lentes','Apunta más con la cabeza'],['imu','Seguir si se mueve el celular','Descuenta su movimiento con el giroscopio'],['dwell','Clic al mirar fijo','Mira un botón y espera'],['blink','Clic con parpadeo largo','Cierra los ojos medio segundo']];
 const SMOOTH={estable:[.3,.003],normal:[.6,.006],rapido:[1.2,.012]};
 function renderSets(){for(const id of ['setA','setB'])$(id).innerHTML=opts.map(([k,t,d])=>`<label><div>${t}<small>${d}</small></div><button class="sw" role="switch" data-k="${k}" aria-checked="${S[k]}" data-t ${k==='voice'&&!SR?'disabled':''}></button></label>`).join('');
   document.querySelectorAll('#calTips [data-k]').forEach(b=>b.setAttribute('aria-checked',S[b.dataset.k]));
@@ -212,10 +212,34 @@ function renderSets(){for(const id of ['setA','setB'])$(id).innerHTML=opts.map((
 renderSets();
 if(!SR)$('noSR').hidden=false;
 document.addEventListener('click',e=>{const t=e.target;
-  const k=t.closest('[data-k]');if(k){S[k.dataset.k]=!S[k.dataset.k];if(k.dataset.k==='glasses'&&S.glasses)S.mode='head';save();renderSets();if(k.dataset.k==='glasses')refit();else if(k.closest('#setA,#setB'))applySets();}
+  const k=t.closest('[data-k]');if(k){S[k.dataset.k]=!S[k.dataset.k];if(k.dataset.k==='glasses'&&S.glasses)S.mode='head';save();renderSets();if(k.dataset.k==='glasses'||k.dataset.k==='imu')refit();else if(k.closest('#setA,#setB'))applySets();}
   const m=t.closest('[data-ms]');if(m){S.dwellMs=+m.dataset.ms;save();renderSets();}
   const md=t.closest('[data-mode]');if(md){S.mode=md.dataset.mode;save();renderSets();refit();}
   const sm=t.closest('[data-sm]');if(sm){S.smooth=sm.dataset.sm;save();renderSets();fX=null;}});
+
+// ---------- giroscopio: cuánto se ha girado el celular desde que se calibró ----------
+// Con esto se separa "moví la cabeza" de "se movió el celular". La inclinación se mide contra la gravedad (no se desvía);
+// el giro sobre la vertical no tiene referencia fija, así que se va olvidando poco a poco (un minuto) y se reancla al encender.
+const D2R=Math.PI/180,LAGS=[0,50,100,150];
+const mul=(a,b)=>{const o=[];for(let i=0;i<9;i+=3)for(let j=0;j<3;j++)o.push(a[i]*b[j]+a[i+1]*b[3+j]+a[i+2]*b[6+j]);return o};
+const tp=a=>[a[0],a[3],a[6],a[1],a[4],a[7],a[2],a[5],a[8]];
+function rotM(al,be,ga){const cA=Math.cos(al*D2R),sA=Math.sin(al*D2R),cB=Math.cos(be*D2R),sB=Math.sin(be*D2R),cG=Math.cos(ga*D2R),sG=Math.sin(ga*D2R);
+  return [cA*cG-sA*sB*sG,-cB*sA,cG*sA*sB+cA*sG, cG*sA+cA*sB*sG,cA*cB,sA*sG-cA*cG*sB, -cB*sG,sB,cB*cG];} // dispositivo → mundo (W3C)
+const imu={buf:[],Rc:calib?.rc||null,psi:0,re:true,want:false,rate:0,
+  on(al,be,ga,t){if(be==null||ga==null)return;const R=rotM(al||0,be,ga),p=this.buf[this.buf.length-1];
+    if(p&&t>p.t){const Q=mul(tp(p.R),R);this.rate+=.3*(Math.hypot(Q[7]-Q[5],Q[2]-Q[6],Q[3]-Q[1])/2/D2R/(t-p.t)*1000-this.rate)}
+    this.buf.push({t,R});if(this.buf.length>60)this.buf.shift();
+    if(!this.Rc){if(!this.want)return;this.Rc=R;this.psi=0;this.re=this.want=false}
+    const h=this.tw(R);
+    if(this.re||!p){this.psi=h;this.re=false}else{const e=h-this.psi;this.psi+=Math.atan2(Math.sin(e),Math.cos(e))*(1-Math.exp(-(t-p.t)/60000))}},
+  tw(R){const A=mul(R,tp(this.Rc));return Math.atan2(A[3]-A[1],A[0]+A[4])}, // giro sobre la vertical respecto a la calibración
+  ref(){const p=this.buf[this.buf.length-1];this.Rc=p?p.R:null;this.want=!p;this.psi=0;this.re=false},
+  snap(){const p=this.buf[this.buf.length-1];if(p&&this.Rc)this.psi=this.tw(p.R)},
+  fast(now){const p=this.buf[this.buf.length-1];return !!p&&now-p.t<300&&this.rate>40},
+  at(t){if(!this.Rc||!this.buf.length)return [0,0];let s=this.buf[0];for(const b of this.buf){if(b.t>t)break;s=b}
+    const c=Math.cos(this.psi),n=Math.sin(this.psi),Q=mul(tp(this.Rc),mul([c,n,0,-n,c,0,0,0,1],s.R));return [(Q[7]-Q[5])/2,(Q[2]-Q[6])/2]}};
+addEventListener('deviceorientation',e=>imu.on(e.alpha,e.beta,e.gamma,performance.now()));
+function askMotion(){try{const E=window.DeviceOrientationEvent;if(E&&typeof E.requestPermission==='function')return E.requestPermission().catch(()=>{})}catch(e){}}
 
 // ---------- playground ----------
 const ICON={musica:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',mensajes:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',fotos:'<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/>',clima:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'};
@@ -299,29 +323,39 @@ function learn(t){if(!calib||!on||paused||!faceOK)return;const c=center(t);const
 function placeCursor(){let x=cur.x,y=cur.y;if(hover&&!held){const c=center(hover);if(c.w<200)x+=(c.x-x)*.3;if(c.h<200)y+=(c.y-y)*.3}
   cursorEl.style.transform=`translate(${x}px,${y}px)`;moveGhost(x,y);}
 
-// ---------- modelo de mirada: regresión ridge con cabeza, iris y posición ----------
-const FEAT=['hx','hy','ix','iy','nx','ny'];
-function fitAxis(smp,key){const n=smp.length,d=FEAT.length;
-  const m=FEAT.map(k=>smp.reduce((a,s)=>a+s[k],0)/n),sd=FEAT.map((k,i)=>Math.sqrt(smp.reduce((a,s)=>a+(s[k]-m[i])**2,0)/n)||1e-6);
-  const pen=FEAT.map(k=>k[0]==='i'?(S.mode==='head'?1e7:S.glasses?8:1):k[0]==='n'?2:1);
+// ---------- modelo de mirada: geometría en centímetros + regresión ridge ----------
+// tx, ty, d: dónde está la cabeza frente a la cámara · hx, hy: hacia dónde apunta · ex, ey: hacia dónde miran los ojos dentro de ella
+// ax, ay: cuánto se inclinó el celular. Los ángulos van multiplicados por la distancia, así el mismo modelo
+// sirve aunque el celular se acerque, se aleje, se deslice o se incline.
+const FEAT=['tx','ty','hx','hy','ex','ey','d','ax','ay'];
+const FLOOR={tx:1.5,ty:1.5,hx:1.5,hy:1.5,ex:.5,ey:.5,d:4,ax:2,ay:2}; // escala mínima: lo que no se movió al calibrar casi no pesa después
+const feats=(f,w)=>({tx:f.tx,ty:f.ty,hx:f.d*f.ux,hy:f.d*f.uy,ex:f.d*f.ix,ey:f.d*f.iy,d:f.d,ax:f.d*w[0],ay:f.d*w[1]});
+function fitAxis(smp,key,prior){const n=smp.length,d=FEAT.length;
+  const m=FEAT.map(k=>smp.reduce((a,s)=>a+s[k],0)/n),sd=FEAT.map((k,i)=>Math.max(FLOOR[k],Math.sqrt(smp.reduce((a,s)=>a+(s[k]-m[i])**2,0)/n)));
+  const pen=FEAT.map(k=>k[0]==='e'?(S.mode==='head'?1e7:S.glasses?8:1):k[0]==='a'?(S.imu?1:1e7):k[0]==='h'?.25:1);
   const D=d+1,M=Array.from({length:D},()=>Array(D).fill(0)),v=Array(D).fill(0);
   for(const s of smp){const r=FEAT.map((k,i)=>(s[k]-m[i])/sd[i]);r.push(1);for(let i=0;i<D;i++){v[i]+=r[i]*s[key];for(let j=0;j<D;j++)M[i][j]+=r[i]*r[j]}}
-  for(let i=0;i<d;i++)M[i][i]+=pen[i]*.04*n;
+  for(let i=0;i<d;i++){M[i][i]+=pen[i]*.04*n;if(prior&&FEAT[i]===prior.k)v[i]+=pen[i]*.04*n*prior.w*sd[i]}
   return {w:solve(M,v),m,sd};}
+// 1ª pasada sin supuestos. 2ª: si al calibrar la cabeza casi no cambió de lugar, su peso se acerca al de la geometría real
+// (un cm de cabeza ≈ un cm de pantalla ≈ 56 px), con el signo que ya mostraron los datos.
+function fitXY(smp){const o={};for(const[key,t,h,size]of[['px','tx','hx',innerWidth],['py','ty','hy',innerHeight]]){
+    const a=fitAxis(smp,key),wh=a.w[FEAT.indexOf(h)];o[key]=wh?fitAxis(smp,key,{k:t,w:Math.sign(wh)*56/size}):a}
+  return o}
 function solve(M,v){const n=v.length,a=M.map((r,i)=>[...r,v[i]]);for(let i=0;i<n;i++){let p=i;for(let r=i+1;r<n;r++)if(Math.abs(a[r][i])>Math.abs(a[p][i]))p=r;[a[i],a[p]]=[a[p],a[i]];
   for(let r=0;r<n;r++)if(r!==i){const f=a[r][i]/a[i][i];for(let c=i;c<=n;c++)a[r][c]-=f*a[i][c]}}return a.map((r,i)=>r[n]/r[i]);}
 function evalAxis(F,f){let s=F.w[FEAT.length];FEAT.forEach((k,i)=>s+=F.w[i]*(f[k]-F.m[i])/F.sd[i]);return s}
-function predict(f){if(!calib?.fx)return null;return {x:evalAxis(calib.fx,f)*innerWidth+calib.ox,y:evalAxis(calib.fy,f)*innerHeight+calib.oy}}
-function refit(){if(!calib?.smp?.length)return;calib.fx=fitAxis(calib.smp,'px');calib.fy=fitAxis(calib.smp,'py');save();}
+function predict(row){if(!calib?.fx)return null;return {x:evalAxis(calib.fx,row)*innerWidth+calib.ox,y:evalAxis(calib.fy,row)*innerHeight+calib.oy}}
+function refit(){if(!calib?.smp?.length)return;const f=fitXY(calib.smp);calib.fx=f.px;calib.fy=f.py;fX=null;save();}
 
 // ---------- ojos cerrados: mezcla del modelo y la apertura medida en los párpados ----------
 function closure(f){const e0l=calib?.e0l||f.el,e0r=calib?.e0r||f.er;
   const cl=.5*f.bl+.5*clamp((1-f.el/e0l)/.6,0,1),cr=.5*f.br+.5*clamp((1-f.er/e0r)/.6,0,1);return [cl,cr];}
 
 function process(f,now){
-  faceOK=f.face;$('cam').classList.toggle('face',faceOK);
+  lastT=now;faceOK=f.face;$('cam').classList.toggle('face',faceOK);
   if(!f.face){if(now-lastFace>600){cursorEl.classList.add('lost');if(on&&!cal.on)cap('Ojos','No veo tu cara: más luz o acércate',true)}return}
-  if(now-lastFace>600&&on&&!cal.on)cap('Ojos','Te veo otra vez');lastFace=now;cursorEl.classList.remove('lost');
+  if(now-lastFace>600&&on&&!cal.on)cap('Ojos','Te veo otra vez');if(now-lastFace>1500)imu.snap();lastFace=now;cursorEl.classList.remove('lost');
   if(cal.on){cal.sample(f,now);return}
   if(!on||paused||!calib?.fx)return;
   const [cl,cr]=closure(f),cb=calib.cb??.15,ct=cb+Math.max(.22,(1-cb)*.4),ft=cb+(ct-cb)*.55,c=(cl+cr)/2;
@@ -329,51 +363,62 @@ function process(f,now){
   if(closed){if(!blinkStart)blinkStart=now}
   else if(blinkStart&&c<ft){const d=now-blinkStart;blinkStart=0;if(S.blink&&d>=(S.glasses?480:380)&&d<=1800){const p=posAt(now-d-200);clickAt(p.x,p.y,'parpadeo',p.t)}}
   if(cl>ft&&cr>ft)return; // congelar mientras parpadea
-  const p=predict(f);if(!p)return;
+  const p=predict(feats(f,imu.at(now-calib.lag)));if(!p)return;
   raw.x=p.x;raw.y=p.y;
   if(!fX){const[mc,b]=SMOOTH[S.smooth]||SMOOTH.normal;const g=S.glasses?.75:1;fX=new OneEuro(mc*g,b);fY=new OneEuro(mc*g,b)}
   cur.x=clamp(fX.f(p.x,now),3,innerWidth-3);cur.y=clamp(fY.f(p.y,now),3,innerHeight-3);
   const t=pickTarget(cur.x,cur.y,now);setHover(t);placeCursor();
   hist.push({t:now,x:cur.x,y:cur.y,h:hover});while(hist.length&&hist[0].t<now-2500)hist.shift();
+  if(imu.fast(now))dwellStart=now; // no hacer clic mientras el celular se sacude
   if(S.dwell&&t&&!dwellDone){const pr=Math.min(1,(now-dwellStart)/S.dwellMs);ring.style.strokeDashoffset=107*(1-pr);if(pr>=1)clickAt(cur.x,cur.y,'mirada',t)}
   else ring.style.strokeDashoffset=107;
   const edge=cur.y>innerHeight-46?1:(cur.y<90&&scrollY>0?-1:0);
   if(edge&&!t){if(!edgeStart)edgeStart=now;if(now-edgeStart>500)scrollBy(0,edge*9)}else edgeStart=0;}
 function posAt(t){let h=hist[0]||{x:cur.x,y:cur.y,h:hover};for(let i=hist.length-1;i>=0;i--)if(hist[i].t<=t){h=hist[i];break}return {x:h.x,y:h.y,t:h.h&&document.contains(h.h)?h.h:null};}
 
-// ---------- calibración: 9 puntos + punto de prueba ----------
+// ---------- calibración: 9 puntos, un paso moviendo el celular y un punto de prueba ----------
 const PTS=[[.5,.5],[.1,.12],[.5,.12],[.9,.12],[.9,.5],[.9,.88],[.5,.88],[.1,.88],[.1,.5]];
-const CHK=[.3,.35];
-const cal={on:false,i:0,t0:0,smp:[],cur:[],ver:[],
+const STEPS=[...PTS.map(p=>({p,ms:1700,skip:750})),{p:[.5,.45],ms:9000,skip:1500,mov:1},{p:[.3,.35],ms:1700,skip:750,chk:1}];
+const sdOf=a=>{const n=a.length||1,m=a.reduce((x,y)=>x+y,0)/n;return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/n)};
+// promediar de 5 en 5 cuadros: el modelo se ajusta al ruido que queda después de suavizar, no al de cada cuadro suelto
+const avg=c=>{const o={...c[0]};for(const k in o)if(typeof o[k]==='number')o[k]=c.reduce((a,s)=>a+s[k],0)/c.length;o.w=o.w.map((_,j)=>[0,1].map(i=>c.reduce((a,s)=>a+s.w[j][i],0)/c.length));return o};
+const chunks=(c,n=5)=>{const o=[];for(let i=0;i+n<=c.length;i+=n)o.push(avg(c.slice(i,i+n)));if(!o.length&&c.length)o.push(avg(c));return o};
+const cal={on:false,i:0,j:0,t0:0,smp:[],cur:[],
   start(){$('cal').classList.add('show');$('calTips').hidden=false;$('calTxt').hidden=true;$('dot').hidden=true;cursorEl.style.display='none';renderSets();},
-  go(){this.on=true;this.i=0;this.smp=[];this.ver=[];$('calTips').hidden=true;$('calTxt').hidden=false;$('dot').hidden=false;this.show();},
-  pt(){return this.i<PTS.length?PTS[this.i]:CHK},
-  show(){const[px,py]=this.pt();$('dot').style.left=px*100+'%';$('dot').style.top=py*100+'%';
-    $('calH').textContent=this.i<PTS.length?`Punto ${this.i+1} de ${PTS.length}`:'Prueba de precisión';$('calS').textContent=this.i<PTS.length?'Mira el punto hasta que se llene':'Mira este último punto';
+  go(){imu.ref();this.on=true;this.i=0;this.j=0;this.smp=[];$('calTips').hidden=true;$('calTxt').hidden=false;$('dot').hidden=false;this.show();},
+  st(){return STEPS[this.i]},
+  show(){const s=this.st(),[px,py]=s.p;$('dot').style.left=px*100+'%';$('dot').style.top=py*100+'%';
+    $('calH').textContent=s.mov?'Ahora mueve el celular':s.chk?'Prueba de precisión':`Punto ${this.i+1} de ${PTS.length}`;
+    $('calS').textContent=s.mov?'Sin dejar de mirar el punto: acércalo, aléjalo e inclínalo despacio hacia los lados y de arriba abajo':s.chk?'Mira este último punto':'Mira el punto hasta que se llene';
     $('dRing').style.strokeDashoffset=120;$('calTxt').style.top=py>.6?'22%':py<.3?'60%':'66%';this.t0=0;this.cur=[];},
-  sample(f,now){if(!this.t0)this.t0=now;const e=now-this.t0;$('dRing').style.strokeDashoffset=120*(1-Math.min(1,e/1700));
-    if(e>750&&f.bl<.6&&f.br<.6){const[px,py]=this.pt();this.cur.push({...f,px,py})}
-    if(e>=1700){if(this.i<PTS.length){this.keep();this.i++;if(this.i===PTS.length)this.fit();this.show()}else this.finish()}},
-  keep(){const c=this.cur;if(c.length<4)return;// quitar muestras raras (parpadeos, sacudidas)
-    const mx=med(c.map(s=>s.hx)),my=med(c.map(s=>s.hy)),sx=med(c.map(s=>Math.abs(s.hx-mx)))+1e-4,sy=med(c.map(s=>Math.abs(s.hy-my)))+1e-4;
-    this.smp.push(...c.filter(s=>Math.abs(s.hx-mx)<4*sx&&Math.abs(s.hy-my)<4*sy));},
-  fit(){const s=this.smp;if(s.length<30)return;
-    calib={smp:s.map(o=>{const r={};for(const k of [...FEAT,'px','py'])r[k]=+o[k].toFixed(5);return r}),ox:0,oy:0,
-      e0l:med(s.map(a=>a.el)),e0r:med(s.map(a=>a.er))};
-    calib.cb=med(s.map(a=>{const[l,r]=closure(a);return (l+r)/2}));refit();},
-  finish(){this.on=false;$('cal').classList.remove('show');fX=null;
-    if(!calib?.fx||this.smp.length<30){cap('Calibración','No te vi bien. Busca más luz y repite',true);return}
-    const ps=this.cur.map(predict).filter(Boolean);
+  sample(f,now){if(!this.t0)this.t0=now;const s=this.st(),e=now-this.t0;$('dRing').style.strokeDashoffset=120*(1-Math.min(1,e/s.ms));
+    if(e>s.skip&&f.bl<.6&&f.br<.6)this.cur.push({...f,w:LAGS.map(l=>imu.at(now-l)),px:s.p[0],py:s.p[1],mov:s.mov||0});
+    if(e>=s.ms){if(s.chk)return this.finish();this.keep(s.mov);this.i++;if(this.st().chk)this.fit();this.show()}},
+  keep(mov){const c=this.cur;if(c.length<4)return;if(mov){this.smp.push(...chunks(c));return}// quitar muestras raras (parpadeos, sacudidas)
+    const mx=med(c.map(s=>s.ux)),my=med(c.map(s=>s.uy)),sx=med(c.map(s=>Math.abs(s.ux-mx)))+1e-4,sy=med(c.map(s=>Math.abs(s.uy-my)))+1e-4;
+    this.smp.push(...chunks(c.filter(s=>Math.abs(s.ux-mx)<4*sx&&Math.abs(s.uy-my)<4*sy)));},
+  fit(){const s=this.smp;if(s.length<20)return;let best=null;
+    // se prueba qué retraso entre giroscopio y cámara explica mejor los datos
+    LAGS.forEach((lag,j)=>{const smp=s.map(o=>({...feats(o,o.w[j]),px:o.px,py:o.py})),{px:fx,py:fy}=fitXY(smp);
+      const err=smp.reduce((a,r)=>a+((evalAxis(fx,r)-r.px)*innerWidth)**2+((evalAxis(fy,r)-r.py)*innerHeight)**2,0);
+      if(!best||err<best.err*.97)best={err,lag,j,smp}});
+    const mv=s.filter(o=>o.mov),j=best.j;
+    calib={v:3,lag:best.lag,rc:imu.Rc,mv:sdOf(mv.map(o=>o.d))>1.2||sdOf(mv.map(o=>o.tx))>1||sdOf(mv.map(o=>o.d*o.w[j][0]))>.8||sdOf(mv.map(o=>o.d*o.w[j][1]))>.8,
+      smp:best.smp.map(o=>{const r={};for(const k in o)r[k]=+o[k].toFixed(4);return r}),ox:0,oy:0,e0l:med(s.map(a=>a.el)),e0r:med(s.map(a=>a.er))};
+    this.j=j;calib.cb=med(s.map(a=>{const[l,r]=closure(a);return (l+r)/2}));refit();},
+  finish(){this.on=false;$('cal').classList.remove('show');fX=null;if(calib?.fx)cursorEl.style.display='block';
+    if(!calib?.fx||this.smp.length<20){cap('Calibración','No te vi bien. Busca más luz y repite',true);return}
+    const ps=this.cur.map(o=>predict(feats(o,o.w[this.j]))).filter(Boolean);
     if(ps.length>3){const ex=CHK[0]*innerWidth-med(ps.map(p=>p.x)),ey=CHK[1]*innerHeight-med(ps.map(p=>p.y)),err=Math.round(Math.hypot(ex,ey));
       calib.ox=ex;calib.oy=ey;save();
-      cap('Calibrado',err<45?`Precisión buena (±${err} px)`:err<90?`Precisión regular (±${err} px). Prueba “Estable” en ajustes`:`Precisión baja (±${err} px). Repite con más luz`,err>=90);}
-    else{save();cap('Listo','Mira un botón y espera, o parpadea largo')}
-    cursorEl.style.display='block';}};
-$('calGo').addEventListener('click',()=>cal.go());
-function recenter(){if(!calib?.fx||!last.face)return;const p=predict(last);calib.ox+=innerWidth/2-p.x;calib.oy+=innerHeight/2-p.y;fX=null;save();cap('Centrado','El cursor quedó donde miras');}
+      cap('Calibrado',(err<45?`Precisión buena (±${err} px)`:err<90?`Precisión regular (±${err} px). Prueba “Estable” en ajustes`:`Precisión baja (±${err} px). Repite con más luz`)+(calib.mv?'':' · no moviste el celular'),err>=90);}
+    else{save();cap('Listo','Mira un botón y espera, o parpadea largo')}}};
+const CHK=STEPS[STEPS.length-1].p;
+$('calGo').addEventListener('click',()=>{askMotion();cal.go()});
+function recenter(){if(!calib?.fx||!last.face)return;imu.snap();const p=predict(feats(last,imu.at(lastT-calib.lag)));calib.ox+=innerWidth/2-p.x;calib.oy+=innerHeight/2-p.y;fX=null;save();cap('Centrado','El cursor quedó donde miras');}
 
 // ---------- cámara + modelo ----------
-let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1;
+let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1,lastT=0;
 async function startEyes(){
   const v=$('cam');
   if(!stream){$('stat').textContent='Pidiendo la cámara…';
@@ -388,19 +433,26 @@ async function startEyes(){
 function stopEyes(){cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null;$('cam').style.display='none';cursorEl.style.display='none';setHover(null);}
 function loop(){const v=$('cam');
   if(v.readyState>=2&&v.currentTime!==lastVT){lastVT=v.currentTime;const now=performance.now();
-    try{last=extract(lm.detectForVideo(v,now))}catch(e){last={face:false}}process(last,now);}
+    try{last=extract(lm.detectForVideo(v,now),v.videoWidth/v.videoHeight||1)}catch(e){last={face:false}}process(last,now);}
   raf=requestAnimationFrame(loop);}
-function extract(r){if(!r.faceLandmarks?.length)return {face:false};
+function extract(r,ar=1){if(!r.faceLandmarks?.length)return {face:false};
   const L=r.faceLandmarks[0];if(L.length<478)return {face:false};
   const b={};(r.faceBlendshapes?.[0]?.categories||[]).forEach(c=>b[c.categoryName]=c.score);const g=k=>b[k]||0;
-  const d=(a,c)=>Math.hypot(L[a].x-L[c].x,L[a].y-L[c].y);
-  const wr=d(33,133)||1e-4,wl=d(362,263)||1e-4;
-  const ixr=(L[468].x-L[33].x)/(L[133].x-L[33].x||1e-4),ixl=(L[473].x-L[362].x)/(L[263].x-L[362].x||1e-4);
-  const iyr=(L[468].y-(L[33].y+L[133].y)/2)/wr,iyl=(L[473].y-(L[362].y+L[263].y)/2)/wl;
-  const m=r.facialTransformationMatrixes?.[0]?.data;let hx,hy;
-  if(m){hx=m[8];hy=m[9]}else{hx=L[1].x-(L[234].x+L[454].x)/2;hy=L[1].y-(L[10].y+L[152].y)/2}
-  return {face:true,hx,hy,ix:clamp((ixr+ixl)/2,-.5,1.5),iy:clamp((iyr+iyl)/2,-.6,.6),nx:L[1].x,ny:L[1].y,
-    bl:g('eyeBlinkLeft'),br:g('eyeBlinkRight'),el:d(386,374)/wl,er:d(159,145)/wr};}
+  const P=i=>[L[i].x*ar,L[i].y],dist=(a,c)=>Math.hypot(a[0]-c[0],a[1]-c[1])||1e-4;
+  // iris dentro del ojo, medido sobre el eje del propio ojo: no cambia si ladeas la cabeza o el celular
+  const eye=(a,c,ir,up,lo)=>{const A=P(a),B=P(c),I=P(ir),w=dist(A,B),ax=(B[0]-A[0])/w,ay=(B[1]-A[1])/w,dx=I[0]-(A[0]+B[0])/2,dy=I[1]-(A[1]+B[1])/2;
+    return {x:(dx*ax+dy*ay)/w,y:(dy*ax-dx*ay)/w,o:dist(P(up),P(lo))/w}};
+  const eR=eye(33,133,468,159,145),eL=eye(362,263,473,386,374);
+  // posición y dirección de la cabeza en cm frente a la cámara (matriz de MediaPipe)
+  const m=r.facialTransformationMatrixes?.[0]?.data;let tx,ty,d,ux,uy;
+  if(m&&m.length>=16){const rows=Math.abs(m[3])+Math.abs(m[7])+Math.abs(m[11])>1e-3; // por si la matriz viene por filas
+    const F=rows?[m[2],m[6],m[10]]:[m[8],m[9],m[10]],T=rows?[m[3],m[7],m[11]]:[m[12],m[13],m[14]];
+    if(T[2]<-5&&F[2]>.2){tx=T[0];ty=T[1];d=-T[2];ux=F[0]/F[2];uy=F[1]/F[2]}}
+  if(d===undefined){ // sin matriz: estimar con el tamaño y la posición de la cara en la imagen
+    const K=1.2256,N=P(1),fw=dist(P(234),P(454));d=9/(dist(P(33),P(263))*K);tx=(N[0]-ar/2)*K*d;ty=(.5-N[1])*K*d;
+    ux=(N[0]-(P(234)[0]+P(454)[0])/2)/fw*3;uy=((P(10)[1]+P(152)[1])/2-N[1])/fw*3}
+  return {face:true,tx,ty,d:clamp(d,10,150),ux,uy,ix:clamp((eR.x+eL.x)/2,-.6,.6),iy:clamp((eR.y+eL.y)/2,-.6,.6),
+    bl:g('eyeBlinkLeft'),br:g('eyeBlinkRight'),el:eL.o,er:eR.o};}
 
 // ---------- voz ----------
 let rec=null,voiceLive=false;
@@ -421,7 +473,7 @@ const CMD=[
   [/\bcalibr/,()=>{if(lm&&S.eyes)cal.start()}],
   [/\b(centra|centrar|centro)\b/,recenter],
   [/\b(pausa|detente|para|alto)\b/,()=>{paused=true;cursorEl.classList.add('lost');cap('Pausa','Di “sigue” para continuar',true)}],
-  [/\b(sigue|continua|activa|reanuda)\b/,()=>{paused=false;cap('Sigue','Control activo')}],
+  [/\b(sigue|continua|activa|reanuda)\b/,()=>{paused=false;imu.snap();cap('Sigue','Control activo')}],
   [/\b(ayuda|ajustes|comandos)\b/,()=>$('settings').classList.add('show')],
   [/\b(clic|click|clip|clik|dale|toca|presiona|abre|abrir|abrelo|selecciona|marca|picale)\b/,()=>clickAt(cur.x,cur.y,'voz')]];
 function command(raw0){const t=norm(raw0);cap('Oí','“'+raw0+'”');if(paused&&!/\b(sigue|continua|activa|reanuda)\b/.test(t))return;
@@ -433,7 +485,7 @@ function command(raw0){const t=norm(raw0);cap('Oí','“'+raw0+'”');if(paused&
 function dots(){$('dVoice').className=on&&S.voice&&voiceLive?'on':'';}
 setInterval(dots,600);
 function afterEyes(){if(!calib?.fx)cal.start();else{cursorEl.style.display='block'}}
-async function power(v){on=v;$('main').setAttribute('aria-checked',v);
+async function power(v){on=v;if(v){askMotion();imu.re=true}$('main').setAttribute('aria-checked',v);
   if(!v){stopEyes();stopVoice();if(held)drop(null);cap('Apagado','Activa el control arriba a la derecha',true);dots();return}
   await applySets();}
 async function applySets(){if(!on)return;
@@ -441,10 +493,10 @@ async function applySets(){if(!on)return;
   if(S.eyes){try{await startEyes();afterEyes()}
     catch(e){S.eyes=false;renderSets();const n=e&&e.name;cap('Cámara',n==='NotAllowedError'?'Sin permiso de cámara. Actívalo en los permisos del sitio y recarga.':'No pude abrir la cámara o el modelo: '+(e.message||n),true)}}
   else stopEyes();dots();}
-$('start').addEventListener('click',async()=>{$('start').disabled=true;
+$('start').addEventListener('click',async()=>{$('start').disabled=true;const mp=askMotion();imu.re=true;
   if(S.voice)startVoice();
   on=true;$('main').setAttribute('aria-checked',true);
-  try{if(S.eyes)await startEyes()}catch(e){S.eyes=false;renderSets();$('stat').innerHTML='<span class="warn">'+(e&&e.name==='NotAllowedError'?'Sin permiso de cámara. Permítela en los permisos del sitio y recarga.':'No pude abrir la cámara: '+(e.message||e.name))+'</span>';$('start').disabled=false;$('start').textContent='Seguir sin cámara';on=false;return}
+  try{await mp;if(S.eyes)await startEyes()}catch(e){S.eyes=false;renderSets();$('stat').innerHTML='<span class="warn">'+(e&&e.name==='NotAllowedError'?'Sin permiso de cámara. Permítela en los permisos del sitio y recarga.':'No pude abrir la cámara: '+(e.message||e.name))+'</span>';$('start').disabled=false;$('start').textContent='Seguir sin cámara';on=false;return}
   $('intro').classList.remove('show');
   if(S.eyes)afterEyes();
   cap('Activo',S.eyes?'Mira un botón y espera, o parpadea largo':'Di “abre fotos” o “clic”');dots();});
@@ -454,7 +506,7 @@ $('sBack').addEventListener('click',()=>$('settings').classList.remove('show'));
 $('recal').addEventListener('click',()=>{$('settings').classList.remove('show');if(on&&S.eyes&&lm)setTimeout(()=>cal.start(),300);else cap('Calibrar','Activa los ojos primero')});
 addEventListener('resize',()=>{fX=null});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec)try{rec.abort()}catch(e){}});
-window.__ojos={process,cal,state:()=>({cur:{...cur},hover:hover&&hover.textContent.trim(),held:!!held,calib:!!calib?.fx,on,cap:$('capT').textContent}),command};
+window.__ojos={process,extract,cal,imu,model:()=>calib,state:()=>({cur:{...cur},raw:{...raw},hover:hover&&hover.textContent.trim(),held:!!held,calib:!!calib?.fx,on,cap:$('capT').textContent}),command};
 }
 
 </script>
