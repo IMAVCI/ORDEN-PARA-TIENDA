@@ -187,6 +187,13 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
   <button class="go" id="calGo">Empezar calibración</button></div>
   <div id="calTxt" hidden><b id="calH">Calibración</b><span id="calS">Mira el punto hasta que se llene</span></div><div id="dot" hidden><svg viewBox="0 0 44 44"><circle id="dRing" cx="22" cy="22" r="19" stroke-dasharray="120" stroke-dashoffset="120"/></svg></div></div>
 
+<script>
+// si algo falla, que se vea en pantalla en vez de quedarse sin hacer nada
+function showErr(m){var s=document.getElementById('stat'),c=document.getElementById('capT'),k=document.getElementById('capK');m='Error: '+m;
+  if(s&&document.getElementById('intro').classList.contains('show')){s.textContent=m;s.className='note warn'}if(c){k.textContent='Falla';c.textContent=m}}
+addEventListener('error',function(e){showErr(e.message||'no se pudo cargar un archivo')});
+addEventListener('unhandledrejection',function(e){showErr(e.reason&&(e.reason.message||e.reason)||'desconocido')});
+</script>
 <script type="module">
 {
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
@@ -354,7 +361,8 @@ function closure(f){const e0l=calib?.e0l||f.el,e0r=calib?.e0r||f.er;
 
 function process(f,now){
   lastT=now;faceOK=f.face;$('cam').classList.toggle('face',faceOK);
-  if(!f.face){if(now-lastFace>600){cursorEl.classList.add('lost');if(on&&!cal.on)cap('Ojos','No veo tu cara: más luz o acércate',true)}return}
+  if(!f.face){if(now-lastFace>600){cursorEl.classList.add('lost');if(cal.on)$('calS').textContent='No veo tu cara: acércate o busca más luz de frente';else if(on)cap('Ojos','No veo tu cara: más luz o acércate',true)}return}
+  if(now-lastFace>600&&cal.on)cal.show(); // la cara volvió: repetir el punto actual
   if(now-lastFace>600&&on&&!cal.on)cap('Ojos','Te veo otra vez');if(now-lastFace>1500)imu.snap();lastFace=now;cursorEl.classList.remove('lost');
   if(cal.on){cal.sample(f,now);return}
   if(!on||paused||!calib?.fx)return;
@@ -421,7 +429,7 @@ function recenter(){if(!calib?.fx||!last.face)return;imu.snap();const p=predict(
 let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1,lastT=0;
 async function startEyes(){
   const v=$('cam');
-  if(!stream){$('stat').textContent='Pidiendo la cámara…';
+  if(!stream){if(!navigator.mediaDevices?.getUserMedia)throw new Error('este navegador no deja usar la cámara aquí. Abre el enlace en Chrome (Android) o Safari (iPhone)');$('stat').textContent='Pidiendo la cámara…';
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
     v.srcObject=stream;await v.play().catch(()=>{});}
   if(!lm){$('stat').textContent='Cargando el modelo de la cara (unos 8 MB)…';
