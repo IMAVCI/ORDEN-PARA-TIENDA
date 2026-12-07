@@ -161,6 +161,7 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
   <p class="note warn" id="noSR" hidden>Este navegador no tiene reconocimiento de voz. En Android usa Chrome; en iPhone, Safari.</p>
   <button class="go" id="start">Dar permisos y empezar</button>
   <p class="note" id="stat">Te va a pedir la cámara de enfrente, el micrófono y, en iPhone, el sensor de movimiento. Nada sale de tu celular.</p>
+  <p class="note">Versión 4</p>
 </div></div>
 
 <div class="layer" id="settings"><div class="inner">
@@ -184,13 +185,15 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
 <div class="layer" id="cal"><div class="inner" id="calTips"><h1 style="font-size:30px;margin:8px 0 12px">Antes de calibrar</h1>
   <ol class="tips"><li>Detén el celular frente a tu cara, a unos 30 o 40 cm.</li><li>Busca luz de frente, no detrás de ti.</li><li>Si usas lentes, inclina un poco el celular hasta que no veas reflejos en la cámara.</li><li>Mira cada punto hasta que el círculo se llene. Mueve la cabeza con naturalidad.</li><li>Al final te pediré mover un poco el celular sin dejar de mirar el punto: así aprende a seguirte aunque se mueva.</li></ol>
   <div class="set"><label><div>Uso lentes<small>Apunta más con la cabeza y pide parpadeos más claros</small></div><button class="sw" role="switch" data-k="glasses" aria-checked="false"></button></label></div>
+  <p class="note" id="seeMe">Buscando tu cara…</p>
   <button class="go" id="calGo">Empezar calibración</button></div>
   <div id="calTxt" hidden><b id="calH">Calibración</b><span id="calS">Mira el punto hasta que se llene</span></div><div id="dot" hidden><svg viewBox="0 0 44 44"><circle id="dRing" cx="22" cy="22" r="19" stroke-dasharray="120" stroke-dashoffset="120"/></svg></div></div>
 
 <script>
 // si algo falla, que se vea en pantalla en vez de quedarse sin hacer nada
 function showErr(m){var s=document.getElementById('stat'),c=document.getElementById('capT'),k=document.getElementById('capK');m='Error: '+m;
-  if(s&&document.getElementById('intro').classList.contains('show')){s.textContent=m;s.className='note warn'}if(c){k.textContent='Falla';c.textContent=m}}
+  if(s&&document.getElementById('intro').classList.contains('show')){s.textContent=m;s.className='note warn'}if(c){k.textContent='Falla';c.textContent=m}
+  var q=document.getElementById('calS'),w=document.getElementById('seeMe');if(q)q.textContent=m;if(w)w.textContent=m}
 addEventListener('error',function(e){showErr(e.message||'no se pudo cargar un archivo')});
 addEventListener('unhandledrejection',function(e){showErr(e.reason&&(e.reason.message||e.reason)||'desconocido')});
 </script>
@@ -360,7 +363,8 @@ function closure(f){const e0l=calib?.e0l||f.el,e0r=calib?.e0r||f.er;
   const cl=.5*f.bl+.5*clamp((1-f.el/e0l)/.6,0,1),cr=.5*f.br+.5*clamp((1-f.er/e0r)/.6,0,1);return [cl,cr];}
 
 function process(f,now){
-  lastT=now;faceOK=f.face;$('cam').classList.toggle('face',faceOK);
+  lastT=now;if(f.face!==faceOK||!sawFrame){sawFrame=true;$('seeMe').textContent=f.face?'Ya te veo. Puedes empezar.':'Todavía no veo tu cara: ponla frente a la cámara, con luz de frente.';$('seeMe').classList.toggle('warn',!f.face)}
+  faceOK=f.face;$('cam').classList.toggle('face',faceOK);
   if(!f.face){if(now-lastFace>600){cursorEl.classList.add('lost');if(cal.on)$('calS').textContent='No veo tu cara: acércate o busca más luz de frente';else if(on)cap('Ojos','No veo tu cara: más luz o acércate',true)}return}
   if(now-lastFace>600&&cal.on)cal.show(); // la cara volvió: repetir el punto actual
   if(now-lastFace>600&&on&&!cal.on)cap('Ojos','Te veo otra vez');if(now-lastFace>1500)imu.snap();lastFace=now;cursorEl.classList.remove('lost');
@@ -426,7 +430,7 @@ $('calGo').addEventListener('click',()=>{askMotion();cal.go()});
 function recenter(){if(!calib?.fx||!last.face)return;imu.snap();const p=predict(feats(last,imu.at(lastT-calib.lag)));calib.ox+=innerWidth/2-p.x;calib.oy+=innerHeight/2-p.y;fX=null;save();cap('Centrado','El cursor quedó donde miras');}
 
 // ---------- cámara + modelo ----------
-let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1,lastT=0;
+let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1,lastT=0,sawFrame=false,mkLm=null,cpu=false,bad=0,everFace=false,firstT=0;
 async function startEyes(){
   const v=$('cam');
   if(!stream){if(!navigator.mediaDevices?.getUserMedia)throw new Error('este navegador no deja usar la cámara aquí. Abre el enlace en Chrome (Android) o Safari (iPhone)');$('stat').textContent='Pidiendo la cámara…';
@@ -436,12 +440,17 @@ async function startEyes(){
     const {FilesetResolver,FaceLandmarker}=await import(MP+'/vision_bundle.mjs');
     const fs=await FilesetResolver.forVisionTasks(MP+'/wasm');
     const o=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numFaces:1,minFaceDetectionConfidence:.4,minFacePresenceConfidence:.4,minTrackingConfidence:.4,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true});
-    try{lm=await FaceLandmarker.createFromOptions(fs,o('GPU'))}catch(e){lm=await FaceLandmarker.createFromOptions(fs,o('CPU'))}}
+    mkLm=d=>FaceLandmarker.createFromOptions(fs,o(d));
+    try{lm=await mkLm('GPU')}catch(e){cpu=true;lm=await mkLm('CPU')}}
   v.style.display='block';cancelAnimationFrame(raf);loop();}
 function stopEyes(){cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null;$('cam').style.display='none';cursorEl.style.display='none';setHover(null);}
+// en algunos celulares el modelo falla o no encuentra caras usando la GPU: se cambia solo al procesador
+async function toCpu(){if(cpu||!mkLm)return;cpu=true;const old=lm;lm=null;try{lm=await mkLm('CPU');old?.close?.()}catch(e){lm=old;showErr('no pude cargar el modelo: '+(e.message||e))}}
 function loop(){const v=$('cam');
-  if(v.readyState>=2&&v.currentTime!==lastVT){lastVT=v.currentTime;const now=performance.now();
-    try{last=extract(lm.detectForVideo(v,now),v.videoWidth/v.videoHeight||1)}catch(e){last={face:false}}process(last,now);}
+  if(lm&&v.readyState>=2&&v.currentTime!==lastVT){lastVT=v.currentTime;const now=performance.now();if(!firstT)firstT=now;
+    try{last=extract(lm.detectForVideo(v,now),v.videoWidth/v.videoHeight||1);bad=0}catch(e){last={face:false};bad++}
+    if(last.face)everFace=true;else if(!cpu&&(bad>=3||(!everFace&&now-firstT>5000)))toCpu();
+    try{process(last,now)}catch(e){showErr(e.message||e)}}
   raf=requestAnimationFrame(loop);}
 function extract(r,ar=1){if(!r.faceLandmarks?.length)return {face:false};
   const L=r.faceLandmarks[0];if(L.length<478)return {face:false};
@@ -514,7 +523,7 @@ $('sBack').addEventListener('click',()=>$('settings').classList.remove('show'));
 $('recal').addEventListener('click',()=>{$('settings').classList.remove('show');if(on&&S.eyes&&lm)setTimeout(()=>cal.start(),300);else cap('Calibrar','Activa los ojos primero')});
 addEventListener('resize',()=>{fX=null});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec)try{rec.abort()}catch(e){}});
-window.__ojos={process,extract,cal,imu,model:()=>calib,state:()=>({cur:{...cur},raw:{...raw},hover:hover&&hover.textContent.trim(),held:!!held,calib:!!calib?.fx,on,cap:$('capT').textContent}),command};
+window.__ojos={process,extract,cal,imu,model:()=>calib,state:()=>({cur:{...cur},raw:{...raw},hover:hover&&hover.textContent.trim(),held:!!held,calib:!!calib?.fx,on,cpu,cap:$('capT').textContent}),command};
 }
 
 </script>
