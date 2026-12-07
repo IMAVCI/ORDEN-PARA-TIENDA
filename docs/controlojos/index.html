@@ -163,7 +163,7 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
   <button class="go" id="start">Dar permisos y empezar</button>
   <p class="note" id="stat">Te va a pedir la cámara de enfrente, el micrófono y, en iPhone, el sensor de movimiento. Nada sale de tu celular.</p>
   <button class="back" id="noCam" hidden style="margin:0 auto">Seguir sin cámara</button>
-  <p class="note">Versión 5</p>
+  <p class="note">Versión 6</p>
 </div></div>
 
 <div class="layer" id="settings"><div class="inner">
@@ -434,13 +434,17 @@ function recenter(){if(!calib?.fx||!last.face)return;imu.snap();const p=predict(
 // ---------- cámara + modelo ----------
 let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1,lastT=0,sawFrame=false,mkLm=null,cpu=false,bad=0,everFace=false,firstT=0;
 // algunos celulares no arrancan la cámara en alta resolución o la tienen ocupada un momento: se reintenta más sencillo
-async function getCam(){let err;
+async function getCam(){let err;const md=navigator.mediaDevices,stop=e=>e.name==='NotAllowedError'||e.name==='NotFoundError';
   for(const video of [{facingMode:'user',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},{facingMode:'user',width:{ideal:640},height:{ideal:480}},{facingMode:'user'}]){
-    try{return await navigator.mediaDevices.getUserMedia({video,audio:false})}catch(e){err=e;if(e.name==='NotAllowedError'||e.name==='NotFoundError')break;await new Promise(r=>setTimeout(r,500))}}
+    try{return await md.getUserMedia({video,audio:false})}catch(e){err=e;if(stop(e))throw e;await new Promise(r=>setTimeout(r,500))}}
+  // último recurso: probar cada cámara del celular por separado, primero las de enfrente (algunos tienen varias y una no arranca)
+  try{const cams=(await md.enumerateDevices()).filter(d=>d.kind==='videoinput'&&d.deviceId),front=d=>/front|frontal|user|delantera/i.test(d.label)?0:/back|rear|trasera|environment/i.test(d.label)?2:1;
+    for(const d of cams.sort((a,b)=>front(a)-front(b))){try{return await md.getUserMedia({video:{deviceId:{exact:d.deviceId}},audio:false})}catch(e){err=e}}}catch(e){}
   throw err}
 const camMsg=e=>{const n=e&&e.name;return n==='NotAllowedError'?'Chrome no tiene permiso para la cámara. Toca el icono a la izquierda de la dirección, permite la cámara e intenta de nuevo.'
   :n==='NotReadableError'||n==='AbortError'?'La cámara está ocupada o no arrancó. Cierra las otras pestañas de esta página y cualquier app que use la cámara (videollamada, cámara) y toca “Intentar de nuevo”.'
   :n==='NotFoundError'||n==='OverconstrainedError'?'No encontré la cámara de enfrente en este celular.':'No pude abrir la cámara o el modelo: '+(e&&(e.message||n))};
+const camErr=e=>camMsg(e)+' ['+(e&&e.name||'error')+']';
 async function startEyes(){
   const v=$('cam');
   if(!stream){if(!navigator.mediaDevices?.getUserMedia)throw new Error('este navegador no deja usar la cámara aquí. Abre el enlace en Chrome (Android) o Safari (iPhone)');$('stat').textContent='Pidiendo la cámara…';
@@ -525,7 +529,7 @@ async function begin(noCam){$('start').disabled=true;const mp=askMotion();imu.re
   if(S.voice)startVoice();
   on=true;$('main').setAttribute('aria-checked',true);
   try{await mp;if(S.eyes)await startEyes()}
-  catch(e){$('stat').className='note warn';$('stat').textContent=camMsg(e);$('start').disabled=false;$('start').textContent='Intentar de nuevo';$('noCam').hidden=false;on=false;$('main').setAttribute('aria-checked',false);return}
+  catch(e){$('stat').className='note warn';$('stat').textContent=camErr(e);$('start').disabled=false;$('start').textContent='Intentar de nuevo';$('noCam').hidden=false;on=false;$('main').setAttribute('aria-checked',false);return}
   $('intro').classList.remove('show');
   if(S.eyes)afterEyes();
   cap('Activo',S.eyes?'Mira un botón y espera, o parpadea largo':'Di “abre fotos” o “clic”');dots();}
