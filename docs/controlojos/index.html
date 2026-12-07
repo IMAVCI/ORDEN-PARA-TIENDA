@@ -14,6 +14,7 @@
    COLOUR and TYPE: gris claro / negro, tarjetas blancas, un solo azul para el foco; fuente del sistema
    LAYOUT: barra arriba, columna única de secciones, subtítulo de voz abajo */
 :root{color-scheme:light dark;--bg:light-dark(#f5f5f7,#000);--card:light-dark(#fff,#1c1c1e);--ink:light-dark(#1d1d1f,#f5f5f7);--mut:light-dark(#6e6e73,#98989d);--line:light-dark(#e5e5ea,#2c2c2e);--fill:light-dark(#ececf0,#2c2c2e);--acc:light-dark(#0071e3,#0a84ff);--ok:light-dark(#248a3d,#30d158);--bad:light-dark(#d70015,#ff453a)}
+[hidden]{display:none!important}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Inter,system-ui,sans-serif;overflow-x:clip;touch-action:manipulation;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
@@ -161,7 +162,8 @@ h2{font-size:13px;font-weight:500;color:var(--mut);margin:0 4px 8px;letter-spaci
   <p class="note warn" id="noSR" hidden>Este navegador no tiene reconocimiento de voz. En Android usa Chrome; en iPhone, Safari.</p>
   <button class="go" id="start">Dar permisos y empezar</button>
   <p class="note" id="stat">Te va a pedir la cámara de enfrente, el micrófono y, en iPhone, el sensor de movimiento. Nada sale de tu celular.</p>
-  <p class="note">Versión 4</p>
+  <button class="back" id="noCam" hidden style="margin:0 auto">Seguir sin cámara</button>
+  <p class="note">Versión 5</p>
 </div></div>
 
 <div class="layer" id="settings"><div class="inner">
@@ -431,10 +433,18 @@ function recenter(){if(!calib?.fx||!last.face)return;imu.snap();const p=predict(
 
 // ---------- cámara + modelo ----------
 let lm=null,stream=null,on=false,paused=false,last={face:false},raf=0,lastVT=-1,lastT=0,sawFrame=false,mkLm=null,cpu=false,bad=0,everFace=false,firstT=0;
+// algunos celulares no arrancan la cámara en alta resolución o la tienen ocupada un momento: se reintenta más sencillo
+async function getCam(){let err;
+  for(const video of [{facingMode:'user',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},{facingMode:'user',width:{ideal:640},height:{ideal:480}},{facingMode:'user'}]){
+    try{return await navigator.mediaDevices.getUserMedia({video,audio:false})}catch(e){err=e;if(e.name==='NotAllowedError'||e.name==='NotFoundError')break;await new Promise(r=>setTimeout(r,500))}}
+  throw err}
+const camMsg=e=>{const n=e&&e.name;return n==='NotAllowedError'?'Chrome no tiene permiso para la cámara. Toca el icono a la izquierda de la dirección, permite la cámara e intenta de nuevo.'
+  :n==='NotReadableError'||n==='AbortError'?'La cámara está ocupada o no arrancó. Cierra las otras pestañas de esta página y cualquier app que use la cámara (videollamada, cámara) y toca “Intentar de nuevo”.'
+  :n==='NotFoundError'||n==='OverconstrainedError'?'No encontré la cámara de enfrente en este celular.':'No pude abrir la cámara o el modelo: '+(e&&(e.message||n))};
 async function startEyes(){
   const v=$('cam');
   if(!stream){if(!navigator.mediaDevices?.getUserMedia)throw new Error('este navegador no deja usar la cámara aquí. Abre el enlace en Chrome (Android) o Safari (iPhone)');$('stat').textContent='Pidiendo la cámara…';
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
+    stream=await getCam();
     v.srcObject=stream;await v.play().catch(()=>{});}
   if(!lm){$('stat').textContent='Cargando el modelo de la cara (unos 8 MB)…';
     const {FilesetResolver,FaceLandmarker}=await import(MP+'/vision_bundle.mjs');
@@ -508,21 +518,29 @@ async function power(v){on=v;if(v){askMotion();imu.re=true}$('main').setAttribut
 async function applySets(){if(!on)return;
   if(S.voice)startVoice();else stopVoice();
   if(S.eyes){try{await startEyes();afterEyes()}
-    catch(e){S.eyes=false;renderSets();const n=e&&e.name;cap('Cámara',n==='NotAllowedError'?'Sin permiso de cámara. Actívalo en los permisos del sitio y recarga.':'No pude abrir la cámara o el modelo: '+(e.message||n),true)}}
+    catch(e){S.eyes=false;renderSets();cap('Cámara',camMsg(e),true)}}
   else stopEyes();dots();}
-$('start').addEventListener('click',async()=>{$('start').disabled=true;const mp=askMotion();imu.re=true;
+async function begin(noCam){$('start').disabled=true;const mp=askMotion();imu.re=true;
+  if(noCam){S.eyes=false;renderSets()}
   if(S.voice)startVoice();
   on=true;$('main').setAttribute('aria-checked',true);
-  try{await mp;if(S.eyes)await startEyes()}catch(e){S.eyes=false;renderSets();$('stat').innerHTML='<span class="warn">'+(e&&e.name==='NotAllowedError'?'Sin permiso de cámara. Permítela en los permisos del sitio y recarga.':'No pude abrir la cámara: '+(e.message||e.name))+'</span>';$('start').disabled=false;$('start').textContent='Seguir sin cámara';on=false;return}
+  try{await mp;if(S.eyes)await startEyes()}
+  catch(e){$('stat').className='note warn';$('stat').textContent=camMsg(e);$('start').disabled=false;$('start').textContent='Intentar de nuevo';$('noCam').hidden=false;on=false;$('main').setAttribute('aria-checked',false);return}
   $('intro').classList.remove('show');
   if(S.eyes)afterEyes();
-  cap('Activo',S.eyes?'Mira un botón y espera, o parpadea largo':'Di “abre fotos” o “clic”');dots();});
+  cap('Activo',S.eyes?'Mira un botón y espera, o parpadea largo':'Di “abre fotos” o “clic”');dots();}
+$('start').addEventListener('click',()=>begin(false));$('noCam').addEventListener('click',()=>begin(true));
 $('main').addEventListener('click',e=>{e.stopPropagation();if($('intro').classList.contains('show'))return;power(!on)});
 $('gear').addEventListener('click',()=>$('settings').classList.add('show'));
 $('sBack').addEventListener('click',()=>$('settings').classList.remove('show'));
 $('recal').addEventListener('click',()=>{$('settings').classList.remove('show');if(on&&S.eyes&&lm)setTimeout(()=>cal.start(),300);else cap('Calibrar','Activa los ojos primero')});
 addEventListener('resize',()=>{fX=null});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec)try{rec.abort()}catch(e){}});
+// al salir de la pestaña se suelta la cámara (para no dejarla ocupada) y al volver se retoma
+let away=false;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){if(rec)try{rec.abort()}catch(e){}
+    if(stream){cancelAnimationFrame(raf);stream.getTracks().forEach(t=>t.stop());stream=null;away=true}}
+  else if(away){away=false;if(on&&S.eyes)startEyes().then(()=>{if(cal.on)cal.show()}).catch(e=>cap('Cámara',camMsg(e),true))}});
 window.__ojos={process,extract,cal,imu,model:()=>calib,state:()=>({cur:{...cur},raw:{...raw},hover:hover&&hover.textContent.trim(),held:!!held,calib:!!calib?.fx,on,cpu,cap:$('capT').textContent}),command};
 }
 
